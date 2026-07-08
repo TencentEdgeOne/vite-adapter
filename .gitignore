@@ -1,0 +1,29 @@
+# Dependencies
+node_modules
+
+# Build output
+dist
+
+# Sub-package lock files (monorepo uses root lock only)
+packages/*/pnpm-lock.yaml
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+
+# TypeScript build info
+*.tsbuildinfo
+
+# EdgeOne local output
+*.edgeone
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Internal docs & examples
+docs
+example
