@@ -6,11 +6,11 @@
 
 [English](README.md) | 简体中文
 
-Vite 适配器，用于将 SSR 和 SPA 应用部署到 [EdgeOne Pages](https://pages.edgeone.ai/)。
+Vite 适配器，用于将 SSR 和 SPA 应用部署到 [EdgeOne Makers](https://pages.edgeone.ai/)。
 
 ## 功能特性
 
-- 零配置部署到 EdgeOne Pages
+- 零配置部署到 EdgeOne Makers
 - 自动检测和打包构建产物
 - 使用 [NFT](https://github.com/vercel/nft) 进行服务端依赖追踪与打包
 - 基于路由的 config.json 生成（Build Output API v3）
@@ -95,7 +95,7 @@ export default defineConfig({
 });
 ```
 
-执行 `vite build` 后，将 `.edgeone/` 输出目录部署到 EdgeOne Pages 即可。
+执行 `vite build` 后，将 `.edgeone/` 输出目录部署到 EdgeOne Makers 即可。
 
 ## 包列表
 

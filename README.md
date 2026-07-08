@@ -6,11 +6,11 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Vite adapters for deploying SSR and SPA applications to [EdgeOne Pages](https://pages.edgeone.ai/).
+Vite adapters for deploying SSR and SPA applications to [EdgeOne Makers](https://pages.edgeone.ai/).
 
 ## Features
 
-- Zero-config deployment to EdgeOne Pages
+- Zero-config deployment to EdgeOne Makers
 - Automatic build artifact detection and bundling
 - Server code bundling with [NFT](https://github.com/vercel/nft) dependency tracing
 - Route-aware config.json generation (Build Output API v3)
@@ -95,7 +95,7 @@ export default defineConfig({
 });
 ```
 
-After building (`vite build`), deploy the `.edgeone/` output directory to EdgeOne Pages.
+After building (`vite build`), deploy the `.edgeone/` output directory to EdgeOne Makers.
 
 ## Packages
 
