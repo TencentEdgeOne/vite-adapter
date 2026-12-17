@@ -64,13 +64,53 @@ export function createCoreAdapter(options: CoreAdapterOptions = {}): Plugin {
   let viteConfig: ResolvedConfig;
   let isSSR = false;
   let hasProcessed = false;
+  // SSR mode the last processing pass ran with. With the Vite Environment API
+  // (sharedPlugins), one plugin instance sees the client environment first and
+  // the server environment later, so a client-only pass may need an SSR rerun.
+  let processedWithSSR = false;
+  let hasServerBundle = false;
   let hasPostBuildAssetSync = false;
 
   let pendingClientDir: string | null = null;
   let clientBuildPhaseCompleted = false;
+  // Output directories of server environments built by this plugin instance
+  const serverOutDirs: string[] = [];
+
+  /**
+   * Resolve which environment the current hook runs for.
+   *
+   * Vite 6+ exposes `this.environment`, whose config carries the
+   * environment-specific `build` options. With `builder.sharedConfigBuild`
+   * (React Router v8, or v7 with `future.v8_viteEnvironmentApi`) the top-level
+   * `config.build` is shared by all environments and cannot tell client and
+   * server builds apart.
+   */
+  function resolveBuildPhase(pluginContext: unknown): BuildPhase {
+    const environment = (pluginContext as PluginContextWithEnvironment | undefined)
+      ?.environment;
+    const envConfig = environment?.config;
+    const build = envConfig?.build ?? viteConfig.build;
+    const outDirRaw = build.outDir || "dist";
+    const outDir = path.isAbsolute(outDirRaw)
+      ? outDirRaw
+      : path.join(projectRoot, outDirRaw);
+    const isServer =
+      envConfig?.consumer === "server" ||
+      typeof build.ssr === "string" ||
+      outDir.endsWith("/server") ||
+      outDir.endsWith("\\server");
+
+    return { environmentName: environment?.name ?? null, outDir, isServer };
+  }
+
+  function createContext(): BuildContext {
+    return { projectRoot, outputDir, isSSR, viteConfig, logger };
+  }
 
   // Helper function to check if server build artifacts exist
-  async function isServerBuildReady(): Promise<{
+  async function isServerBuildReady(
+    preferredServerDirs: string[] = []
+  ): Promise<{
     ready: boolean;
     serverDir?: string;
     serverEntry?: string;
@@ -85,8 +125,9 @@ export function createCoreAdapter(options: CoreAdapterOptions = {}): Plugin {
     // Get base output directory from Vite config (rollup output dir preferred)
     const baseOutDir = configParser ? configParser.getOutputDir() : "dist";
 
-    // Build server directory candidates dynamically based on Vite config
-    const serverDirCandidates: string[] = [];
+    // Build server directory candidates dynamically based on Vite config.
+    // Output dirs of server environments seen in this build come first.
+    const serverDirCandidates: string[] = [...preferredServerDirs];
 
     // If current outDir is already a server directory (e.g., when building SSR)
     if (viteConfig?.build?.ssr && typeof viteConfig.build.ssr === "string") {
@@ -108,7 +149,9 @@ export function createCoreAdapter(options: CoreAdapterOptions = {}): Plugin {
     logger.verbose("Server directory candidates:", serverDirCandidates);
 
     for (const serverDirRel of serverDirCandidates) {
-      const serverDir = path.join(projectRoot, serverDirRel);
+      const serverDir = path.isAbsolute(serverDirRel)
+        ? serverDirRel
+        : path.join(projectRoot, serverDirRel);
       if (await pathExists(serverDir)) {
         // Check if server entry exists
         for (const entryCandidate of SERVER_ENTRY_CANDIDATES) {
@@ -175,6 +218,57 @@ export function createCoreAdapter(options: CoreAdapterOptions = {}): Plugin {
     return null;
   }
 
+  async function processBuild(): Promise<void> {
+    hasProcessed = true;
+    processedWithSSR = isSSR;
+    hasServerBundle = false;
+
+    try {
+      const context = createContext();
+
+      if (hooks.beforeBuild) await hooks.beforeBuild(context);
+
+      let artifacts: BuildArtifacts;
+      if (adapter) {
+        const shouldUse = await adapter.detect(context);
+        if (!shouldUse) {
+          logger.warn(
+            `Adapter ${adapter.name} detection failed, using default config`
+          );
+        }
+        artifacts = await adapter.getBuildArtifacts(context);
+      } else {
+        artifacts = await detectBuildArtifacts(context);
+      }
+
+      if (pendingClientDir && !artifacts.clientDir) {
+        artifacts.clientDir = pendingClientDir;
+        artifacts.assetsDir = pendingClientDir;
+        logger.verbose(
+          "Using pending client dir from deferred phase:",
+          pendingClientDir
+        );
+      }
+
+      if (hooks.afterBuild) await hooks.afterBuild(context, artifacts);
+      logger.verbose("artifacts", artifacts);
+
+      await cleanOutputDir(context);
+      if (artifacts.clientDir)
+        await copyStaticAssets(context, artifacts.clientDir);
+      if (isSSR && artifacts.serverEntry) {
+        await bundleServer(context, artifacts, adapter);
+        await generateConfigJson(context, adapter);
+        hasServerBundle = true;
+      }
+
+      logger.verbose("EdgeOne adapter processing complete");
+    } catch (error) {
+      logger.error("EdgeOne adapter processing failed:", error);
+      throw error;
+    }
+  }
+
   return {
     name: "edgeone-adapter",
     apply: "build",
@@ -200,19 +294,33 @@ export function createCoreAdapter(options: CoreAdapterOptions = {}): Plugin {
     },
 
     async closeBundle() {
-      const currentOutDir = viteConfig.build.outDir;
-      const isServerOutDir =
-        currentOutDir.endsWith("/server") ||
-        currentOutDir.endsWith("\\server") ||
-        typeof viteConfig.build.ssr === "string";
+      const phase = resolveBuildPhase(this);
+
+      if (phase.isServer) {
+        if (!serverOutDirs.includes(phase.outDir)) {
+          serverOutDirs.push(phase.outDir);
+        }
+        // A server environment built by this instance implies SSR, even when
+        // the shared top-level config says otherwise (Vite Environment API).
+        if (ssrOption === undefined && !isSSR) {
+          logger.verbose(
+            `Server environment "${phase.environmentName}" detected, enabling SSR mode`
+          );
+          isSSR = true;
+        }
+      } else if (await pathExists(phase.outDir)) {
+        pendingClientDir = phase.outDir;
+      }
 
       logger.verbose(
-        "closeBundle triggered, isSSR:",
+        "closeBundle triggered, environment:",
+        phase.environmentName ?? "(default)",
+        "isSSR:",
         isSSR,
         "outDir:",
-        currentOutDir,
+        phase.outDir,
         "isServerOutDir:",
-        isServerOutDir
+        phase.isServer
       );
 
       // For SSR builds, we need to wait for both client and server to be ready
@@ -224,23 +332,18 @@ export function createCoreAdapter(options: CoreAdapterOptions = {}): Plugin {
         } | null = null;
 
         // Record client directory when client build completes
-        if (!isServerOutDir && !clientBuildPhaseCompleted) {
+        if (!phase.isServer && !clientBuildPhaseCompleted) {
           logger.verbose(
             "Client build phase detected, deferring asset copy to final phase"
           );
-
-          const clientDir = path.isAbsolute(currentOutDir)
-            ? currentOutDir
-            : path.join(projectRoot, currentOutDir);
-          if (await pathExists(clientDir)) {
-            pendingClientDir = clientDir;
+          if (pendingClientDir) {
             logger.verbose("Recorded pending client dir:", pendingClientDir);
           }
 
           clientBuildPhaseCompleted = true;
 
           // Check if server is already built (in case of re-build or different build order)
-          serverStatus = await isServerBuildReady();
+          serverStatus = await isServerBuildReady(serverOutDirs);
           if (!serverStatus.ready) {
             logger.verbose("Server build not ready yet, deferring processing");
             return;
@@ -252,7 +355,7 @@ export function createCoreAdapter(options: CoreAdapterOptions = {}): Plugin {
 
         // For SSR mode, always check if server build is ready before processing
         if (!serverStatus) {
-          serverStatus = await isServerBuildReady();
+          serverStatus = await isServerBuildReady(serverOutDirs);
         }
         if (!serverStatus.ready) {
           logger.verbose("Server build not ready, skipping processing for now");
@@ -261,82 +364,37 @@ export function createCoreAdapter(options: CoreAdapterOptions = {}): Plugin {
         }
       }
 
-      if (hasProcessed) {
+      if (hasProcessed && (processedWithSSR || !isSSR)) {
         logger.verbose("Skipping processing (already processed)");
         return;
       }
-      hasProcessed = true;
-
-      try {
-        const context: BuildContext = {
-          projectRoot,
-          outputDir,
-          isSSR,
-          viteConfig,
-          logger,
-        };
-
-        if (hooks.beforeBuild) await hooks.beforeBuild(context);
-
-        let artifacts: BuildArtifacts;
-        if (adapter) {
-          const shouldUse = await adapter.detect(context);
-          if (!shouldUse) {
-            logger.warn(
-              `Adapter ${adapter.name} detection failed, using default config`
-            );
-          }
-          artifacts = await adapter.getBuildArtifacts(context);
-        } else {
-          artifacts = await detectBuildArtifacts(context);
-        }
-
-        if (pendingClientDir && !artifacts.clientDir) {
-          artifacts.clientDir = pendingClientDir;
-          artifacts.assetsDir = pendingClientDir;
-          logger.verbose(
-            "Using pending client dir from deferred phase:",
-            pendingClientDir
-          );
-        }
-
-        if (hooks.afterBuild) await hooks.afterBuild(context, artifacts);
-        logger.verbose("artifacts", artifacts);
-
-        await cleanOutputDir(context);
-        if (artifacts.clientDir)
-          await copyStaticAssets(context, artifacts.clientDir);
-        if (isSSR && artifacts.serverEntry) {
-          await bundleServer(context, artifacts, adapter);
-          await generateConfigJson(context, adapter);
-        }
-
-        logger.verbose("EdgeOne adapter processing complete");
-      } catch (error) {
-        logger.error("EdgeOne adapter processing failed:", error);
-        throw error;
+      if (hasProcessed) {
+        logger.verbose(
+          "Server build became available after a client-only pass, reprocessing in SSR mode"
+        );
       }
+
+      await processBuild();
     },
 
     buildApp: {
       order: "post",
       async handler() {
-        if (
-          !postBuildAssetSync ||
-          !isSSR ||
-          !hasProcessed ||
-          hasPostBuildAssetSync
-        ) {
+        // Environment API builds where no closeBundle could complete the
+        // processing (e.g. the server build never showed up): process now.
+        if (!hasProcessed) {
+          logger.verbose(
+            "Build output was not processed during closeBundle, processing after buildApp"
+          );
+          await processBuild();
           return;
         }
 
-        const context: BuildContext = {
-          projectRoot,
-          outputDir,
-          isSSR,
-          viteConfig,
-          logger,
-        };
+        if (!postBuildAssetSync || hasPostBuildAssetSync) {
+          return;
+        }
+
+        const context = createContext();
 
         const clientDir = await resolveClientDirForPostBuildSync(context);
         if (!clientDir) {
@@ -346,14 +404,42 @@ export function createCoreAdapter(options: CoreAdapterOptions = {}): Plugin {
           return;
         }
 
+        // Files written by other buildApp hooks (e.g. prerendered HTML) land
+        // in the client directory after closeBundle, and files removed there
+        // (e.g. `.vite` manifests) must not stay published: mirror it again.
+        await fs.rm(path.join(projectRoot, outputDir, "assets"), {
+          recursive: true,
+          force: true,
+        });
         await copyStaticAssets(context, clientDir);
-        await generateConfigJson(context, adapter);
+        if (hasServerBundle) {
+          await generateConfigJson(context, adapter);
+        }
         hasPostBuildAssetSync = true;
         logger.verbose(
-          "Post-build static assets sync complete and config.json regenerated"
+          hasServerBundle
+            ? "Post-build static assets sync complete and config.json regenerated"
+            : "Post-build static assets sync complete"
         );
       },
     },
+  };
+}
+
+interface BuildPhase {
+  environmentName: string | null;
+  /** Absolute output directory of the environment being built */
+  outDir: string;
+  isServer: boolean;
+}
+
+interface PluginContextWithEnvironment {
+  environment?: {
+    name?: string;
+    config?: {
+      consumer?: "client" | "server";
+      build?: { outDir?: string; ssr?: boolean | string };
+    };
   };
 }
 

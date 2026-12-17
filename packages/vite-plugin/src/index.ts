@@ -60,7 +60,9 @@ export {
 
 export {
   isDynamicRoute,
+  isCatchAllRoute,
   routeToRegex,
+  sortRoutesByPriority,
   addRegexToRoutes,
   convertRoutesToOutputRoutes,
   parseRouteTreeContent,

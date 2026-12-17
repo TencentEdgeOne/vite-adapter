@@ -35,6 +35,19 @@ const DEFAULT_SERVER_ENTRY_CANDIDATES = [
   "index.js", "index.mjs", "entry-server.js", "entry-server.mjs", "server.js", "server.mjs",
 ];
 
+/** Subset of Rollup/Rolldown input options read by the parser */
+interface BundlerOptions {
+  input?: string | string[] | Record<string, string>;
+  output?: BundlerOutputOptions | BundlerOutputOptions[];
+}
+
+interface BundlerOutputOptions {
+  dir?: string;
+  entryFileNames?: unknown;
+  assetFileNames?: unknown;
+  chunkFileNames?: unknown;
+}
+
 export class ViteConfigParser {
   private config: ResolvedConfig;
   private projectRoot: string;
@@ -80,12 +93,12 @@ export class ViteConfigParser {
 
   getOutputDir(): string {
     const buildConfig = this.config.build;
-    const rollupOutput = buildConfig.rollupOptions?.output;
+    const rollupOutput = this.getBundlerOptions()?.output;
 
     if (rollupOutput) {
       const outputDir = Array.isArray(rollupOutput) ? rollupOutput[0]?.dir : rollupOutput.dir;
       if (outputDir) {
-        this.logger?.verbose(`Output dir from rollupOptions.output.dir: ${outputDir}`);
+        this.logger?.verbose(`Output dir from bundler output.dir: ${outputDir}`);
         return outputDir;
       }
     }
@@ -93,6 +106,17 @@ export class ViteConfigParser {
     const outDir = buildConfig.outDir || "dist";
     this.logger?.verbose(`Output dir from build.outDir: ${outDir}`);
     return outDir;
+  }
+
+  /**
+   * Bundler options of the build: `build.rolldownOptions` on Vite 8+
+   * (Rolldown), `build.rollupOptions` on earlier versions.
+   */
+  private getBundlerOptions(): BundlerOptions | undefined {
+    const build = this.config.build as typeof this.config.build & {
+      rolldownOptions?: BundlerOptions;
+    };
+    return build.rolldownOptions ?? (build.rollupOptions as BundlerOptions | undefined);
   }
 
   getAbsoluteOutputDir(): string {
@@ -161,7 +185,7 @@ export class ViteConfigParser {
   }
 
   private getRollupOutput(): Record<string, unknown> | undefined {
-    const output = this.config.build.rollupOptions?.output;
+    const output = this.getBundlerOptions()?.output;
     return Array.isArray(output) ? output[0] as Record<string, unknown> : output as Record<string, unknown> | undefined;
   }
 
@@ -208,7 +232,7 @@ export class ViteConfigParser {
       return name;
     }
 
-    const input = buildConfig.rollupOptions?.input;
+    const input = this.getBundlerOptions()?.input;
     if (!input) return null;
 
     if (typeof input === "string") return path.basename(input, path.extname(input));

@@ -33,7 +33,7 @@ yarn add -D @edgeone/vite
 Framework-specific adapters are also available:
 
 ```bash
-# React Router v7
+# React Router v7 / v8
 npm install -D @edgeone/react-router
 
 # TanStack Start
@@ -43,7 +43,8 @@ npm install -D @edgeone/tanstack-start
 ## Prerequisites
 
 - Node.js >= 18
-- Vite ^5.0.0 || ^6.0.0 || ^7.0.0
+- Vite ^5.0.0 || ^6.0.0 || ^7.0.0 (`@edgeone/react-router` also supports ^8.0.0)
+- React Router v8 projects need Node.js >= 22.22, React >= 19.2.7 and Vite 7+ (React Router's own requirements); select a Node.js 22+ runtime for the deployed functions
 
 ## Quick Start
 
@@ -63,7 +64,7 @@ export default defineConfig({
 });
 ```
 
-### React Router v7
+### React Router v7 / v8
 
 ```ts
 // vite.config.ts
@@ -78,6 +79,8 @@ export default defineConfig({
   ],
 });
 ```
+
+Keep `edgeoneReactRouterAdapter()` after `reactRouter()`: with React Router v8, prerendering runs at the end of the app build, and the adapter picks up the prerendered files only when it runs after React Router's plugins.
 
 ### TanStack Start
 
@@ -103,7 +106,7 @@ After building (`vite build`), deploy the `.edgeone/` output directory to EdgeOn
 |---------|---------|-------------|
 | [`@edgeone/vite-core`](packages/vite-plugin) | [![npm](https://img.shields.io/npm/v/@edgeone/vite-core)](https://www.npmjs.com/package/@edgeone/vite-core) | Core plugin: build artifact handling, bundling, config generation |
 | [`@edgeone/vite`](packages/vite-adapter) | [![npm](https://img.shields.io/npm/v/@edgeone/vite)](https://www.npmjs.com/package/@edgeone/vite) | Base adapter for native Vite (SPA/SSR/Vike) |
-| [`@edgeone/react-router`](packages/vite-adapter-react-router) | [![npm](https://img.shields.io/npm/v/@edgeone/react-router)](https://www.npmjs.com/package/@edgeone/react-router) | React Router v7 adapter |
+| [`@edgeone/react-router`](packages/vite-adapter-react-router) | [![npm](https://img.shields.io/npm/v/@edgeone/react-router)](https://www.npmjs.com/package/@edgeone/react-router) | React Router v7 / v8 adapter |
 | [`@edgeone/tanstack-start`](packages/vite-adapter-tanstack-start) | [![npm](https://img.shields.io/npm/v/@edgeone/tanstack-start)](https://www.npmjs.com/package/@edgeone/tanstack-start) | TanStack Start adapter |
 
 ## Development

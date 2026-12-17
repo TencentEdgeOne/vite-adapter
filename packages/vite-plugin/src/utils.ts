@@ -259,8 +259,18 @@ export function createDefaultOutputConfig(
 
 export const NODE_REQUEST_CONVERTER_CODE = `
 function nodeRequestToWebRequest(nodeReq) {
-  const protocol = nodeReq.headers['x-forwarded-proto'] || (nodeReq.connection?.encrypted ? 'https' : 'http');
-  const host = nodeReq.headers['eo-pages-host'] || nodeReq.headers['x-forwarded-host'] || nodeReq.headers.host || 'localhost';
+  // Proxies append to x-forwarded-proto ("http,http"); only the first value is a scheme.
+  // EdgeOne's cloud function runtime does NOT set it, so defaulting to 'http' makes
+  // React Router see a different origin than the browser's Origin header and reject
+  // every same-origin POST (throwIfPotentialCSRFAttack -> 400 Bad Request).
+  // Pages deployments always terminate TLS, so 'https' is the correct fallback;
+  // an explicit forwarded scheme (dev / proxies) still wins.
+  const forwardedProto = nodeReq.headers['x-forwarded-proto'];
+  const forwarded = String((Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto) || '')
+    .split(',')[0].trim().toLowerCase();
+  const protocol = forwarded === 'http' || forwarded === 'https' ? forwarded : 'https';
+  const host = String(nodeReq.headers['eo-pages-host'] || nodeReq.headers['x-forwarded-host'] || nodeReq.headers.host || 'localhost')
+    .split(',')[0].trim();
   const url = \`\${protocol}://\${host}\${nodeReq.url}\`;
 
   const headers = new Headers();

@@ -180,25 +180,54 @@ export function flattenRouteTree(
     }
 
     const routePath = calculateRoutePath(route, currentParentPath);
-    if (processedPaths.has(routePath)) return;
-    processedPaths.add(routePath);
+    // Pathless layouts and index routes share their parent's path: emit the
+    // path once, but always descend so nested routes are not lost.
+    if (!processedPaths.has(routePath)) {
+      processedPaths.add(routePath);
 
-    const isStatic = isStaticRoute
-      ? isStaticRoute(route, isSSR, isSpaMode)
-      : determineIsStatic(route, isSSR, isSpaMode);
+      const isStatic = isStaticRoute
+        ? isStaticRoute(route, isSSR, isSpaMode)
+        : determineIsStatic(route, isSSR, isSpaMode);
 
-    routeList.push({ path: routePath, isStatic, srcRoute: routePath });
+      routeList.push({ path: routePath, isStatic, srcRoute: routePath });
 
-    if (onRouteProcessed) {
-      routeList.push(...onRouteProcessed(route, routePath, isStatic));
+      if (onRouteProcessed) {
+        routeList.push(...onRouteProcessed(route, routePath, isStatic));
+      }
     }
 
     route.children?.forEach(child => processRoute(child, routePath));
   }
 
-  Object.values(routes).forEach(route => processRoute(route, parentPath));
+  Object.values(toRouteTree(routes)).forEach(route => processRoute(route, parentPath));
 
   return routeList;
+}
+
+/**
+ * Normalize a route manifest into a tree.
+ *
+ * Server build manifests (e.g. React Router `build.routes`) are flat maps that
+ * link routes through `parentId` instead of `children`. Without nesting, child
+ * paths would be resolved against the wrong parent.
+ */
+function toRouteTree(routes: Record<string, RouteNode>): RouteNode[] {
+  const nodes = Object.values(routes);
+  const isFlat =
+    nodes.some(route => route.parentId !== undefined) &&
+    nodes.every(route => !route.children || route.children.length === 0);
+  if (!isFlat) return nodes;
+
+  const copies = new Map<string, RouteNode>(
+    nodes.map(route => [route.id, { ...route, children: [] }])
+  );
+  const roots: RouteNode[] = [];
+  for (const node of copies.values()) {
+    const parent = node.parentId ? copies.get(node.parentId) : undefined;
+    if (parent) parent.children!.push(node);
+    else roots.push(node);
+  }
+  return roots;
 }
 
 function calculateRoutePath(route: RouteNode, parentPath: string): string {
